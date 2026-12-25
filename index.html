@@ -1369,38 +1369,6 @@ select.form-input{appearance:auto;}
 </div>
 
 <!-- ══ PAGE: RESULTS ══ -->
-<!-- ══ PAGE: SECOND CHANCE FLASHCARDS (§14-17) — refresher for concepts scoring <60% ══ -->
-<div id="pg-second-chance" class="page">
-  <div class="topbar"><button class="theme-btn" onclick="toggleTheme()">☀️</button></div>
-  <div class="page-header">
-    <div class="page-title">🔄 فرصة ثانية</div>
-    <div class="page-badge" id="sc-counter">1 / 3</div>
-  </div>
-  <div style="width:100%;max-width:420px;text-align:center;font-size:0.8rem;color:var(--text-sub);margin-bottom:14px;">
-    راجع هذه البطاقات قبل إعادة المحاولة
-  </div>
-  <div class="card-wrap">
-    <div class="card-inner" id="sc-card-inner" onclick="flipSecondChanceCard()">
-      <div class="card-face card-front"><div class="card-term" id="sc-term"></div><div class="card-hint">اضغط لرؤية التعريف ◀</div></div>
-      <div class="card-face card-back"><div class="card-def" id="sc-def"></div></div>
-    </div>
-  </div>
-  <div class="nav"><button class="btn btn-ghost" onclick="secondChancePrev()">◀</button><button class="btn btn-ghost" onclick="secondChanceNext()">▶</button></div>
-  <div style="width:100%;max-width:420px;margin-top:16px;">
-    <button class="btn btn-primary" id="sc-retest-btn" style="width:100%;padding:14px;display:none;" onclick="beginSecondChanceRetest()">🔄 جاهز لمحاولة ثانية؟ ابدأ ▶</button>
-  </div>
-</div>
-
-<!-- ══ PAGE: SECOND CHANCE RESULTS ══ -->
-<div id="pg-second-chance-results" class="page">
-  <div class="topbar"><button class="theme-btn" onclick="toggleTheme()">☀️</button></div>
-  <div class="page-header"><div class="page-title">نتائج المحاولة الثانية</div></div>
-  <div style="width:100%;max-width:420px;">
-    <div id="sc-results-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px;"></div>
-    <button class="btn btn-primary" style="width:100%;" onclick="openReviewHub()">← مركز المراجعة</button>
-  </div>
-</div>
-
 <div id="pg-results" class="page">
   <div class="topbar"><button class="theme-btn" onclick="toggleTheme()">☀️🌙</button><div class="progress-pill"><span>تقدمك الكلي</span><div class="pill" id="res-overall-pill">0%</div></div></div>
   <div class="page-header"><div class="page-title">النتائج</div><div class="page-badge" id="res-badge">المجموعة الأولى</div></div>
@@ -1726,7 +1694,7 @@ function resetUserScopedState() {
   progress = { scores: {}, sessions: 0 };
   currentSubject = 'history'; currentContentType = 'term'; currentTrimester = 1; currentGroup = 1;
   qcmQuestions = []; qcmAnswers = []; rwQuestions = []; rwAnswers = []; fcLiveMastery = new Map();
-  isReviewSession = false; isPlanLearnSession = false; isSecondChanceRetest = false;
+  isReviewSession = false; isPlanLearnSession = false; 
   currentPlan = null; planDraft = null; editingPlanId = null; rwVariants = {};
 }
 function showLoadingState() {
@@ -2287,7 +2255,6 @@ let qcmQuestions = [], qcmIdx = 0, qcmSelected = false, qcmAnswers = [];
 let rwQuestions = [], rwIdx = 0, rwAnswers = [];
 let isReviewSession = false; // true when rwQuestions came from the due-review queue, not a single group
 let isPlanLearnSession = false; // true when rwQuestions came from today's memorization-plan batch
-let isSecondChanceRetest = false; // true when rwQuestions is a retest of ONLY the concepts that scored <60% on a review (§14-18)
 let currentPlan = null;
 let planDraft = null; // computed-but-not-yet-confirmed plan, set by calculatePlanRecommendation()
 let editingPlanId = null; // set when the setup wizard is editing an existing plan instead of creating a new one
@@ -2498,7 +2465,48 @@ async function loadAndRefresh() {
 }
 
 function saveProgress() { localStorage.setItem(getStorageKey(), JSON.stringify(progress)); }
-function saveDraft(mode, data) { localStorage.setItem(getDraftKey(mode), JSON.stringify(data)); }
+function saveDraft(mode, data) {
+  if (mode === 'rewrite' && rwAssessment) data = { ...data, assessment: rwAssessment };
+  localStorage.setItem(getDraftKey(mode), JSON.stringify(data));
+}
+// ── Official assessments need a connection and a server-issued assessment id ──
+const OFFLINE_START_MSG = "أنت غير متصل بالإنترنت. يرجى الاتصال قبل بدء هذا التقييم.\nYou're offline. Please connect to the internet before starting this assessment.";
+const OFFLINE_LOST_MSG = "انقطع الاتصال. حُفظت إجاباتك على هذا الجهاز، لكن التقييم لم يُرسل بعد. أعد الاتصال للمتابعة.\nConnection lost. Your answers have been saved on this device, but your assessment has not been submitted. Please reconnect to continue.";
+const ASSESSMENT_RESET_MSG = "تمت إعادة ضبط هذا المفهوم. يرجى بدء التقييم من جديد.\nThis concept was reset. Please start the assessment again.";
+let rwAssessment = null; // { id, kind, words }
+function isOnline() { return navigator.onLine !== false; }
+function requireOnline() { if (isOnline()) return true; showErrorToast(OFFLINE_START_MSG); return false; }
+function discardAssessment() {
+  rwAssessment = null; isReviewSession = false; isPlanLearnSession = false; rwAnswers = [];
+  localStorage.removeItem(getDraftKey('rewrite'));
+  showErrorToast(ASSESSMENT_RESET_MSG); goMenu();
+}
+// true only if the server knows this assessment and none of its concepts was reset since it was issued
+async function ensureAssessment() {
+  if (!requireOnline()) return false;
+  const kind = isReviewSession ? 'review' : isPlanLearnSession ? 'plan' : 'casual';
+  const ids = rwQuestions.map(w => w.id);
+  try {
+    if (rwAssessment && rwAssessment.kind === kind && ids.every(i => rwAssessment.words.includes(i))) {
+      const { data, error } = await db.rpc('assessment_reset_words', { p_test_id: rwAssessment.id });
+      if (error) { showErrorToast(OFFLINE_START_MSG); return false; }
+      if (data && data.length) { discardAssessment(); return false; }
+      return true;
+    }
+    const { data, error } = await db.rpc('create_rewrite_test', {
+      p_subject: kind === 'casual' ? currentSubject : kind,
+      p_group_number: kind === 'casual' && currentGroup !== 'all' ? currentGroup : null,
+      p_word_ids: ids, p_submitted_at: new Date().toISOString()
+    });
+    if (error || !data) { showErrorToast(OFFLINE_START_MSG); return false; }
+    rwAssessment = { id: data, kind, words: ids };
+    return true;
+  } catch (e) { console.error('ensureAssessment failed:', e); showErrorToast(OFFLINE_START_MSG); return false; }
+}
+window.addEventListener('offline', () => {
+  const p = document.querySelector('.page.active');
+  if (p && ['pg-rewrite', 'pg-qcm', 'pg-component-quiz', 'pg-plan-learn'].includes(p.id)) showErrorToast(OFFLINE_LOST_MSG);
+});
 function loadDraft(mode) { try { return JSON.parse(localStorage.getItem(getDraftKey(mode))); } catch { return null; } }
 function clearDraft(mode) { localStorage.removeItem(getDraftKey(mode)); }
 
@@ -2558,7 +2566,7 @@ async function openDashboard() {
     db.from('daily_backlog_snapshots').select('snapshot_date, overdue_count').eq('user_id', currentUser.id).order('snapshot_date', { ascending: false }).limit(120)
   ]);
 
-  const rows = progRows || [];
+  const rows = (progRows || []).filter(r => r.proficiency_level); // Not assessed rows carry no learning progress
   const totalTracked = rows.length;
   const mastered = rows.filter(r => r.proficiency_level === 'strong').length;
   const today = todayStr();
@@ -3038,15 +3046,18 @@ let practiceRetryRunning = false;
 // One attempt for one queued entry. Removes it from the queue only when the server confirmed it. A server-side rejection
 // (not a network problem) is counted; after 3 of them the entry is parked (dead) instead of being retried forever.
 async function submitPracticeEntry(entry, silent) {
-  const { data, error } = await dbWrite(db.rpc('submit_practice_answer', {
+  const { data, error } = await dbWrite(db.rpc('submit_practice_answer_v2', {
     p_client_submission_id: entry.id, p_subject: entry.subject, p_group_number: entry.group,
-    p_word_id: entry.wordId, p_raw_answer: entry.raw
+    p_word_id: entry.wordId, p_raw_answer: entry.raw, p_assessment_id: entry.assessment ?? null
   }), { context: 'submit_practice_answer', silent, message: 'تعذّر حفظ الإجابة الآن، سيُعاد إرسالها تلقائياً.' });
   const q = loadPracticeQueue();
   const idx = q.findIndex(e => e.id === entry.id);
   if (!error && data) {
     if (idx >= 0) { q.splice(idx, 1); savePracticeQueue(q); }
     return data;
+  }
+  if (idx >= 0 && /assessment_(reset|not_found)/.test(error?.message || '')) {
+    q.splice(idx, 1); savePracticeQueue(q); showErrorToast(ASSESSMENT_RESET_MSG); return null;
   }
   if (idx >= 0 && error && error.code) {
     const rejected = /^(22|23)/.test(error.code) || (error.code === 'P0001' && !/not authenticated|still being processed/i.test(error.message || ''));
@@ -3057,7 +3068,7 @@ async function submitPracticeEntry(entry, silent) {
 
 // Re-sends every unconfirmed submission with its ORIGINAL id (after a failure, a reload or a reconnection).
 async function retryPendingPracticeSubmissions() {
-  if (practiceRetryRunning || !currentUser) return;
+  if (practiceRetryRunning || !currentUser || !isOnline()) return;
   practiceRetryRunning = true;
   try {
     for (const e of loadPracticeQueue().filter(e => !e.dead)) await submitPracticeEntry(e, true);
@@ -3069,7 +3080,7 @@ async function retryPendingPracticeSubmissions() {
 async function persistOneCasualAnswer(a) {
   if (!currentUser) return null;
   const entry = { id: newSubmissionId(), subject: currentSubject, group: currentGroup === 'all' ? null : currentGroup,
-                  wordId: a.word.id, raw: a.raw, createdAt: Date.now(), attempts: 0 };
+                  wordId: a.word.id, raw: a.raw, createdAt: Date.now(), attempts: 0, assessment: rwAssessment?.id ?? null };
   const q = loadPracticeQueue(); q.push(entry); savePracticeQueue(q);   // persisted BEFORE the request is sent
   try {
     const result = await submitPracticeEntry(entry, false);
@@ -3083,19 +3094,20 @@ async function persistRewriteTest(subject, groupNumber, answers, overallScore) {
   // Returns the new test id (truthy) ONLY if the test and EVERY answer were stored; otherwise false.
   // The server scores each answer itself (client score/match values are ignored) and derives overall_score.
   try {
-    const { data: testId, error: testErr } = await db.rpc('create_rewrite_test', {
-      p_subject: subject, p_group_number: groupNumber === 'all' ? null : groupNumber,
-      p_word_ids: answers.map(a => a.word.id),
-      p_submitted_at: new Date().toISOString(), p_overall_score: overallScore
-    });
-    if (testErr || !testId) { console.error('persistRewriteTest create_rewrite_test failed:', testErr); return false; }
+    // The id was issued by the server before the first answer; a retry reuses it.
+    const testId = answers.find(a => a.testId)?.testId || rwAssessment?.id;
+    if (!testId) return false;
+    answers.forEach(a => { a.testId = testId; a.requestId = a.requestId || newSubmissionId(); });
+    if (answers === rwAnswers) saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:rwAnswers.map(a=>({wordId:a.word.id,raw:a.raw,match:a.match,requestId:a.requestId,testId:a.testId}))});
 
     let failed = 0;
     for (const a of answers) {
       const { error } = await dbWrite(db.rpc('persist_answer_and_progress', {
         p_test_id: testId, p_word_id: a.word.id, p_raw_answer: a.raw, p_normalized_answer: a.match.normalizedStudent,
-        p_match_type: a.match.matchType, p_similarity: a.match.similarity, p_score: a.match.score
+        p_match_type: a.match.matchType, p_similarity: a.match.similarity, p_score: a.match.score,
+        p_request_id: (a.requestId = a.requestId || newSubmissionId())
       }), { context: 'persistRewriteTest answer+progress', silent: true }); // batch loop: one toast per test, not per word
+      if (error && /assessment_reset/.test(error.message || '')) { discardAssessment(); return false; }
       if (error) failed++;
     }
     if (failed > 0) { console.error('persistRewriteTest: ' + failed + ' answer(s) failed to persist'); return false; }
@@ -3148,7 +3160,7 @@ async function openReviewHub() {
 
   const today = todayStr();
   const { data: rows } = await db.from('concept_progress').select('*').eq('user_id', currentUser.id);
-  const activeRows = (rows || []).filter(r => !r.is_paused);
+  const activeRows = (rows || []).filter(r => !r.is_paused && r.proficiency_level);
   const total = activeRows.length;
   const due = activeRows.filter(r => r.next_review_at && r.next_review_at <= today);
   document.getElementById('rh-due-count').textContent = due.length;
@@ -4844,6 +4856,7 @@ let cqScore = 0;
 let cqSelected = false;
 
 async function startComponentQuiz() {
+  if (!requireOnline()) return;
   const today = todayStr();
   const { data: due } = await db.from('concept_progress').select('word_id').eq('user_id', currentUser.id).eq('is_paused', false).lte('next_review_at', today);
   if (!due || !due.length) { showToast('لا توجد مراجعات مستحقة حالياً'); return; }
@@ -4976,6 +4989,7 @@ async function beginPlanBlindTest() {
 }
 
 async function startReviewSession() {
+  if (!requireOnline()) return;
   const today = todayStr();
   const { data: due } = await db.from('concept_progress').select('*, words(id, term, definition, subject)')
     .eq('user_id', currentUser.id).eq('is_paused', false).lte('next_review_at', today);
@@ -5225,6 +5239,7 @@ function showDiffExplain(idx) {
 //  QCM
 // ══════════════════════════════════════
 function startQCM() {
+  if (!requireOnline()) return;
   lastMode = 'qcm';
   const draft = loadDraft('qcm');
   const wordMap = Object.fromEntries(WORDS.map(w=>[w.id,w]));
@@ -5259,6 +5274,7 @@ function selectQCM(btn, opt, word) {
   document.querySelectorAll('.opt-btn').forEach(b => { b.classList.add('locked'); if (b.textContent === word.def) b.classList.add('correct'); });
   if (!isCorrect) btn.classList.add('wrong');
   qcmAnswers.push({ word, correct:isCorrect });
+  if (!isOnline()) showErrorToast(OFFLINE_LOST_MSG);
   saveDraft('qcm', { questions:qcmQuestions.map(q=>q.word.id), answers:qcmAnswers.map(a=>({ wordId:a.word.id, correct:a.correct })) });
   document.getElementById('qcm-next-btn').textContent = qcmIdx+1 < qcmQuestions.length ? 'التالي ▶' : 'النتائج ✓';
   document.getElementById('qcm-nav').style.display = 'flex';
@@ -5291,6 +5307,7 @@ async function showResultsQCM() {
 //  REWRITE
 // ══════════════════════════════════════
 async function startRewrite() {
+  if (!requireOnline()) return;
   lastMode = 'rewrite';
   retryPendingPracticeSubmissions();   // fire-and-forget: re-send anything unconfirmed from an earlier session
   const draft = loadDraft('rewrite');
@@ -5298,10 +5315,13 @@ async function startRewrite() {
   await loadRWVariants(WORDS.map(w=>w.id));
   if (draft?.questions?.length && draft.answers?.length > 0 && draft.answers.length < draft.questions.length && draft.questions.every(id=>wordMap[id])) {
     rwQuestions = draft.questions.map(id=>wordMap[id]); rwIdx=draft.answers.length;
-    rwAnswers=draft.answers.map(a=>({word:wordMap[a.wordId],raw:a.raw,match:a.match}));
+    rwAnswers=draft.answers.map(a=>({word:wordMap[a.wordId],raw:a.raw,match:a.match,requestId:a.requestId,testId:a.testId}));
+    rwAssessment = draft.assessment || null;
+    if (rwAssessment?.kind === 'review') isReviewSession = true;
+    if (rwAssessment?.kind === 'plan' && currentPlan) isPlanLearnSession = true;
     document.getElementById('rw-resume-bar').style.display='flex'; enterRewritePage(); return;
   }
-  rwQuestions=shuffle(WORDS); rwIdx=0; rwAnswers=[];
+  rwQuestions=shuffle(WORDS); rwIdx=0; rwAnswers=[]; rwAssessment=null;
   document.getElementById('rw-resume-bar').style.display='none';
   saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:[]}); enterRewritePage();
 }
@@ -5324,7 +5344,11 @@ async function loadRWVariants(wordIds) {
 let kbExplainerShown = false;
 let pendingRewriteEntry = null;
 function isMobileDevice() { return window.innerWidth < 768; }
-function enterRewritePage() {
+async function enterRewritePage() {
+  if (!(await ensureAssessment())) {
+    if (!document.querySelector('#pg-rewrite.active')) { isReviewSession = false; isPlanLearnSession = false; }
+    return;
+  }
   if (isMobileDevice() && !kbExplainerShown) {
     pendingRewriteEntry = () => { showPage('rewrite'); renderRW(); };
     document.getElementById('kb-explainer-overlay').classList.add('active');
@@ -5598,7 +5622,7 @@ function renderRW() {
   document.getElementById('rw-input').value=''; document.getElementById('rw-input').disabled=false;
   document.getElementById('rw-feedback').style.display='none';
   document.getElementById('rw-submit-nav').style.display='flex'; document.getElementById('rw-next-nav').style.display='none';
-  const isCasual = !isReviewSession && !isPlanLearnSession && !isSecondChanceRetest;
+  const isCasual = !isReviewSession && !isPlanLearnSession;
   document.getElementById('rw-pass-btn').style.display = (isCasual && rwQuestions.length > 1) ? 'inline-block' : 'none';
   applyKeyboardMode();
 }
@@ -5608,101 +5632,18 @@ function passRW() {
   if (rwQuestions.length <= 1) return;
   const [passed] = rwQuestions.splice(rwIdx, 1);
   rwQuestions.push(passed);
-  saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:rwAnswers.map(a=>({wordId:a.word.id,raw:a.raw,match:a.match}))});
+  saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:rwAnswers.map(a=>({wordId:a.word.id,raw:a.raw,match:a.match,requestId:a.requestId,testId:a.testId}))});
   renderRW();
 }
-// ══════════════════════════════════════
-//  SECOND CHANCE (§14-18) — any review concept scoring <60% gets a
-//  flashcard refresher, then an individual retest (not a full session
-//  redo). The retest score is NOT treated as if achieved naturally: interval
-//  selection is downgraded one tier conservatively, while current_proficiency
-//  still reflects the real retest score for accurate progress display.
-// ══════════════════════════════════════
-let scWeakAnswers = [];
-let scIdx = 0;
-let scInitialScores = {}; // word_id -> original (pre-retest) score
-
-function startSecondChance(weakAnswers) {
-  scWeakAnswers = weakAnswers;
-  scInitialScores = {};
-  weakAnswers.forEach(a => { scInitialScores[a.word.id] = a.match.score; });
-  scIdx = 0;
-  showPage('second-chance');
-  renderSecondChanceCard();
-}
-function renderSecondChanceCard() {
-  const w = scWeakAnswers[scIdx].word;
-  document.getElementById('sc-term').textContent = w.term;
-  setDefDisplay(document.getElementById('sc-def'), w.id, w.def);
-  document.getElementById('sc-card-inner').classList.remove('flipped');
-  document.getElementById('sc-counter').textContent = (scIdx+1) + ' / ' + scWeakAnswers.length;
-  document.getElementById('sc-retest-btn').style.display = (scIdx === scWeakAnswers.length - 1) ? 'block' : 'none';
-}
-function flipSecondChanceCard() { document.getElementById('sc-card-inner').classList.toggle('flipped'); }
-function secondChanceNext() { if (scIdx < scWeakAnswers.length - 1) { scIdx++; renderSecondChanceCard(); } }
-function secondChancePrev() { if (scIdx > 0) { scIdx--; renderSecondChanceCard(); } }
-
-function beginSecondChanceRetest() {
-  rwQuestions = shuffle(scWeakAnswers.map(a => a.word)); rwIdx = 0; rwAnswers = [];
-  isSecondChanceRetest = true;
-  document.getElementById('rw-resume-bar').style.display = 'none';
-  enterRewritePage();
-}
-
-// LEVEL_ORDER/downgradeLevelKey removed -- the one-tier-down interval logic for
-// second-chance retests now lives server-side in persist_answer_and_progress.
-
-async function persistSecondChanceRetest(answers, initialScores) {
-  try {
-    const { data: testId, error: testErr } = await dbWrite(db.rpc('create_rewrite_test', {
-      p_subject: 'review_retest', p_group_number: null, p_word_ids: answers.map(a => a.word.id),
-      p_submitted_at: new Date().toISOString(), p_overall_score: Math.round(answers.reduce((s,a)=>s+a.match.score,0)/answers.length)
-    }), { context: 'persistSecondChanceRetest create_rewrite_test', silent: true });
-    if (testErr) return;
-
-    for (const a of answers) {
-      // The server derives the real proficiency level from p_score, and applies
-      // the one-tier-down interval adjustment itself when p_is_second_chance is
-      // true (current_proficiency still reflects the actual retest score, since
-      // the student did genuinely demonstrate it -- only the interval is conservative).
-      if (testId) {
-        await dbWrite(db.rpc('persist_answer_and_progress', {
-          p_test_id: testId, p_word_id: a.word.id, p_raw_answer: a.raw, p_normalized_answer: a.match.normalizedStudent,
-          p_match_type: a.match.matchType, p_similarity: a.match.similarity, p_score: a.match.score,
-          p_is_second_chance: true, p_initial_score_before_retest: initialScores[a.word.id] ?? null
-        }), { context: 'persistSecondChanceRetest answer+progress', silent: true });
-      }
-    }
-    if (testId) await dbWrite(db.rpc('finalize_rewrite_test', { p_test_id: testId }), { context: 'persistSecondChanceRetest finalize', silent: true });
-  } catch (e) { console.error('persistSecondChanceRetest failed:', e); }
-}
-
-function showSecondChanceResults(retestAnswers) {
-  showPage('second-chance-results');
-  const list = document.getElementById('sc-results-list');
-  list.innerHTML = retestAnswers.map(a => {
-    const before = Math.round(scInitialScores[a.word.id] ?? 0);
-    const after = Math.round(a.match.score);
-    const improved = after > before;
-    return `
-      <div style="background:var(--card-bg);border-radius:10px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;">
-        <div style="font-weight:700;color:var(--text);font-size:0.85rem;">${escapeHtml(a.word.term)}</div>
-        <div style="font-size:0.85rem;">
-          <span style="color:var(--wrong-text,#da8a8a);">${before}%</span>
-          <span style="color:var(--text-sub);"> ← </span>
-          <span style="color:${improved ? 'var(--correct-text,#4aaa70)' : 'var(--wrong-text,#da8a8a)'};font-weight:700;">${after}%</span>
-        </div>
-      </div>`;
-  }).join('');
-}
-
 async function submitRW() {
   const input=document.getElementById('rw-input').value; if (!input.trim()) return;
   const w=rwQuestions[rwIdx];
   const match = matchAnswer(input, w.def, rwVariants[w.id]);
   const score = match.score;
-  const answerEntry = {word:w, raw:input, match};
+  const answerEntry = {word:w, raw:input, match, requestId:newSubmissionId()};
   rwAnswers.push(answerEntry); document.getElementById('rw-input').disabled=true;
+  saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:rwAnswers.map(a=>({wordId:a.word.id,raw:a.raw,match:a.match,requestId:a.requestId,testId:a.testId}))});
+  if (!isOnline()) showErrorToast(OFFLINE_LOST_MSG);
   const fb=document.getElementById('rw-feedback'); fb.style.display='block';
   setBar('rw-bar',score); const pctEl=document.getElementById('rw-pct'); pctEl.textContent=score+'%'; pctEl.style.color=barColor(score);
   document.getElementById('rw-diff-box').innerHTML = '<span style="color:var(--text-sub);font-size:0.8rem;">...جاري التحليل</span>';
@@ -5710,10 +5651,10 @@ async function submitRW() {
   renderDiffFeedback(segments);
   setDefDisplay(document.getElementById('rw-correct'), w.id, w.def);
   document.getElementById('rw-pending-note').style.display = match.matchType==='unknown' ? 'block' : 'none';
-  const isCasualFlow = !isReviewSession && !isPlanLearnSession && !isSecondChanceRetest;
+  const isCasualFlow = !isReviewSession && !isPlanLearnSession;
   let casualAnswerRowId = null;
   document.getElementById('rw-submit-nav').style.display='none'; document.getElementById('rw-next-nav').style.display='flex';
-  // Casual (outside-plan) flow only — review/plan/second-chance still persist their whole batch on completion.
+  // Casual (outside-plan) flow only — review/plan still persist their whole batch on completion.
   if (isCasualFlow) {
     casualAnswerRowId = await persistOneCasualAnswer(answerEntry);
   }
@@ -5722,34 +5663,27 @@ async function submitRW() {
     triggerAiJudgment(variantRow, w.id,
       isCasualFlow && casualAnswerRowId ? { answerRowId: casualAnswerRowId } : null); // fire-and-forget, not awaited
   }
-  saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:rwAnswers.map(a=>({wordId:a.word.id,raw:a.raw,match:a.match}))});
+  saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:rwAnswers.map(a=>({wordId:a.word.id,raw:a.raw,match:a.match,requestId:a.requestId,testId:a.testId}))});
 }
 async function nextRW() {
   if (rwIdx+1 < rwQuestions.length) { rwIdx++; renderRW(); return; }
   const avgScore = Math.round(rwAnswers.reduce((s,a)=>s+a.match.score,0)/rwAnswers.length);
 
-  if (isSecondChanceRetest) {
-    await persistSecondChanceRetest(rwAnswers, scInitialScores);
-    isSecondChanceRetest = false;
-    showSecondChanceResults(rwAnswers);
-    return;
+  if (isReviewSession || isPlanLearnSession) {
+    if (!isOnline()) { showErrorToast(OFFLINE_LOST_MSG); return; }
+    if (!(await ensureAssessment())) return;
   }
   if (isReviewSession) {
-    await persistRewriteTest('review', null, rwAnswers, avgScore);
+    if (!(await persistRewriteTest('review', null, rwAnswers, avgScore))) { if (rwAssessment) showErrorToast(OFFLINE_LOST_MSG); return; }
+    clearDraft('rewrite'); rwAssessment = null;
     isReviewSession = false;
-    // §14: any concept scoring below 60% gets a flashcard refresher + individual
-    // retest instead of silently accepting a bad score — but only those concepts.
-    const weakAnswers = rwAnswers.filter(a => a.match.score < 60);
-    if (weakAnswers.length > 0) {
-      startSecondChance(weakAnswers);
-    } else {
-      showReviewResults();
-    }
+    showReviewResults();
     return;
   }
   if (isPlanLearnSession) {
     const planTestId = await persistRewriteTest('plan', null, rwAnswers, avgScore);
     const testOk = !!planTestId;
+    if (!testOk && !rwAssessment) return;   // rejected because of a reset; already handled
     let markedLearnedOk = false;
     if (testOk && currentPlan) {
       const wordIds = rwAnswers.map(a => a.word.id);
@@ -5787,8 +5721,8 @@ async function nextRW() {
 }
 async function restartRW() {
   clearDraft('rewrite'); document.getElementById('rw-resume-bar').style.display='none';
-  rwQuestions=shuffle(WORDS); rwIdx=0; rwAnswers=[];
-  saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:[]}); renderRW();
+  rwQuestions=shuffle(WORDS); rwIdx=0; rwAnswers=[]; rwAssessment=null;
+  saveDraft('rewrite',{questions:rwQuestions.map(w=>w.id),answers:[]}); enterRewritePage();
 }
 async function showResultsRW() {
   const avg=Math.round(rwAnswers.reduce((s,a)=>s+a.match.score,0)/rwAnswers.length);
@@ -6017,7 +5951,7 @@ registerServiceWorker();
 <!-- ═══ MAP EXERCISES (draw-boundary-and-classify) — "خرائط" tab in Geography; practice entry only ═══ -->
 <script>
 (function () {
-  const UI_SRC = 'maps/boundary-exercise-ui.js?v=1'; // bump ?v= when maps/*.js change
+  const UI_SRC = 'maps/boundary-exercise-ui.js?v=2'; // bump ?v= when maps/*.js change
   // Where each exercise lives in the catalogue (until it is linked to a words row): subject + trimester. Free for everyone.
   const PLACEMENT = { 'world-dev-vs-underdev': { subject: 'geography', trimester: 1 } };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6173,5 +6107,6 @@ registerServiceWorker();
   </div>
 </div>
 
+<script src="nav-back.js?v=5"></script>
 </body>
 </html>
