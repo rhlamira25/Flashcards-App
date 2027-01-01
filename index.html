@@ -3113,7 +3113,10 @@ async function persistRewriteTest(subject, groupNumber, answers, overallScore) {
       if (error) failed++;
     }
     if (failed > 0) { console.error('persistRewriteTest: ' + failed + ' answer(s) failed to persist'); return false; }
-    await dbWrite(db.rpc('finalize_rewrite_test', { p_test_id: testId }), { context: 'persistRewriteTest finalize', silent: true });
+    // finalising is what updates official progress, so its failure must not look like success
+    const { error: finErr } = await dbWrite(db.rpc('finalize_rewrite_test', { p_test_id: testId }), { context: 'persistRewriteTest finalize', silent: true });
+    if (finErr && /assessment_reset/.test(finErr.message || '')) { discardAssessment(); return false; }
+    if (finErr) return false;
     return testId;
   } catch (e) { console.error('persistRewriteTest failed:', e); return false; }
 }
@@ -3173,15 +3176,16 @@ async function openReviewHub() {
   const today = todayStr();
   const { data: rows } = await db.from('concept_progress').select('*').eq('user_id', currentUser.id);
   const activeRows = (rows || []).filter(r => !r.is_paused && r.proficiency_level && r.word_id); // maps are listed separately
-  mapScreens()?.renderReviews(document.getElementById('rh-maps'));
+  const dueMaps = mapScreens() ? await MapLearning.dueReviews() : [];   // same button as the words
+  const dueAll = due => due.length + dueMaps.length;
   const total = activeRows.length;
   const due = activeRows.filter(r => r.next_review_at && r.next_review_at <= today);
-  document.getElementById('rh-due-count').textContent = due.length;
+  document.getElementById('rh-due-count').textContent = dueAll(due);
   document.getElementById('rh-total-count').textContent = total;
   const startBtn = document.getElementById('rh-start-btn');
   const infoEl = document.getElementById('rh-next-info');
-  if (due.length > 0) {
-    startBtn.disabled = false; startBtn.textContent = `ابدأ المراجعة الآن (${due.length}) ▶`;
+  if (dueAll(due) > 0) {
+    startBtn.disabled = false; startBtn.textContent = `ابدأ المراجعة الآن (${dueAll(due)}) ▶`;
     infoEl.textContent = '';
   } else if (total === 0) {
     startBtn.disabled = true; startBtn.textContent = 'لا توجد مصطلحات متتبعة بعد';
@@ -5036,12 +5040,7 @@ function nextComponentQuiz() {
 
 async function beginPlanBlindTest() {
   clearDraft('planLearn');
-  await loadRWVariants(planLearnWords.map(w => w.id));
-  rwQuestions = shuffle(planLearnWords); rwIdx = 0; rwAnswers = [];
-  isPlanLearnSession = true;
-  isReviewSession = false; rwAssessment = null;   // an abandoned review must not claim this plan test
-  document.getElementById('rw-resume-bar').style.display = 'none';
-  enterRewritePage();
+  await window.p2PlanFinal(planLearnWords, currentPlan.id);
 }
 
 async function startReviewSession() {
@@ -5049,8 +5048,11 @@ async function startReviewSession() {
   const today = todayStr();
   const { data: due } = await db.from('concept_progress').select('*, words(id, term, definition, subject)')
     .eq('user_id', currentUser.id).eq('is_paused', false).lte('next_review_at', today);
-  if (!due || !due.length) { openReviewHub(); return; }
-  const dueWords = due.filter(d => d.words).map(d => ({ id: d.words.id, term: d.words.term, def: d.words.definition, subject: d.words.subject }));
+  const dueWords = (due || []).filter(d => d.words).map(d => ({ id: d.words.id, term: d.words.term, def: d.words.definition, subject: d.words.subject }));
+  if (!dueWords.length) {   // only maps are due (or nothing is)
+    if (mapScreens()) await MapLearning.reviews();
+    showPage('review-hub'); openReviewHub(); return;
+  }
   await loadRWVariants(dueWords.map(w => w.id));
   rwQuestions = shuffle(dueWords); rwIdx = 0; rwAnswers = [];
   isReviewSession = true;
@@ -5734,6 +5736,7 @@ async function nextRW() {
     if (!(await persistRewriteTest('review', null, rwAnswers, avgScore))) { if (rwAssessment) showErrorToast(OFFLINE_LOST_MSG); return; }
     clearDraft('rewrite'); rwAssessment = null;
     isReviewSession = false;
+    if (mapScreens()) await MapLearning.reviews();   // due maps follow the words, then the results
     showReviewResults();
     return;
   }
@@ -6171,7 +6174,8 @@ registerServiceWorker();
   </div>
 </div>
 
+<script src="phase2-ui.js?v=5"></script>
 <script src="nav-back.js?v=5"></script>
-<script src="maps/map-learning.js?v=4"></script>
+<script src="maps/map-learning.js?v=6"></script>
 </body>
 </html>
