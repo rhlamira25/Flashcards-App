@@ -52,7 +52,13 @@
     try {
       const [assets, ex] = await Promise.all([loadAssets(), MB.cfg.db.from('map_exercises').select('id,title,frame').eq('id', exerciseId).maybeSingle()]);
       if (ex.error || !ex.data) throw new Error('exercise');
-      MB.ex = ex.data; build(host, assets.svg);
+      MB.ex = ex.data; MB.issued = null;
+      if (MB.ctx !== 'practice' && MB.ctx !== 'plan_a1') {   // official: server-issued id, taken when the test opens
+        const r = await MB.cfg.db.rpc('issue_map_assessment', { p_exercise: ex.data.id });
+        if (r.error || !r.data) throw r.error || new Error('no_assessment_id');
+        MB.issued = r.data;
+      }
+      build(host, assets.svg);
     } catch (e) { console.error('map exercise load', e); host.innerHTML = '<div class="mb"><p class="mb-msg err">تعذر تحميل التمرين. تحقق من الاتصال ثم أعد المحاولة.</p><button class="mb-btn" id="mb-x">رجوع</button></div>'; document.getElementById('mb-x').onclick = () => MB.cfg.onBack(); }
   };
 
@@ -107,7 +113,7 @@
         const { data: { session } } = await MB.cfg.db.auth.getSession(); if (!session) { msg(ERR.unauthorized, true); return; }
         const res = await fetch(`${MB.cfg.supabaseUrl}/functions/v1/grade-boundary-exercise`, {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-          body: JSON.stringify({ exerciseId: MB.ex.id, context: MB.ctx, requestId: attemptId(r.submission), submission: r.submission }) });
+          body: JSON.stringify({ exerciseId: MB.ex.id, context: MB.ctx, requestId: MB.issued || attemptId(r.submission), submission: r.submission }) });
         const out = await res.json().catch(() => null);
         if (!res.ok || !out || out.error) { const code = out && out.error; msg((code === 'invalid_line' ? (REASON[out.reason] || 'الخط غير صالح.') : (ERR[code] || ERR.server_error)), true); $('send').disabled = false; return; }
         showResult(out, r.submission, svgText);

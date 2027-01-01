@@ -225,6 +225,13 @@
         host.appendChild(el('p', {}, part.prompt));
         readers.push(await (part.kind === 'pins' ? pinsPart : regionPart)(host, ex, part, lists));
       }
+      // official stages: the server issues the id when the test opens, so a later reset rejects it
+      let issued = null;
+      if (context !== 'plan_a1') {
+        const r = await cfg.db.rpc('issue_map_assessment', { p_exercise: id });
+        if (r.error || !r.data) throw r.error || new Error('no_assessment_id');
+        issued = r.data;
+      }
       const msg = el('div', { className: 'mb-msg' }), ids = new Map();
       const say = (t, bad) => { msg.textContent = t; msg.className = 'mb-msg' + (bad ? ' err' : ''); };
       const send = button('إرسال', async () => {
@@ -236,7 +243,7 @@
         if (!ids.has(k)) ids.set(k, uuid());
         send.disabled = true; say('جارٍ التصحيح…');
         try {
-          const out = await server({ action: 'grade', exerciseId: id, context, submission, requestId: ids.get(k) });
+          const out = await server({ action: 'grade', exerciseId: id, context, submission, requestId: issued || ids.get(k) });
           await result(ex, id, context, out, done);
         } catch (e) {
           console.error(e); send.disabled = false;
