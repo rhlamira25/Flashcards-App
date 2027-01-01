@@ -8,7 +8,8 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const norm = (s) => String(s || '').replace(/[\u064B-\u065F\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
   const digits = (s) => String(s || '').replace(/[٠-٩]/g, d => d.charCodeAt(0) - 1632).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 1776).replace(/\s/g, '');
-  const COLORS = ['#c94f4f', '#3f73b8'];
+  const COLORS = ['#4f8dc4', '#eca442'];   // same two colours as the first map
+  const PICK = '#2e9e6b';
   const uuid = () => {
     if (root.crypto.randomUUID) return root.crypto.randomUUID();
     const b = root.crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
@@ -16,9 +17,32 @@
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   };
   const el = (tag, attrs = {}, text) => { const n = document.createElement(tag); Object.assign(n, attrs); if (text != null) n.textContent = text; return n; };
-  const button = (label, onclick, cls = 'btn') => el('button', { type: 'button', className: cls, onclick }, label);
+  const button = (label, onclick, cls = 'mb-btn') => el('button', { type: 'button', className: cls, onclick }, label);
 
   ML.init = (c) => { cfg = Object.assign({ base: 'maps/', fn: 'grade-map-exercise' }, c); };
+
+  // Same look as the first map exercise (its stylesheet, unchanged), plus the text inputs.
+  const CSS = `
+  .mb{max-width:1000px;margin:0 auto;padding:10px;color:var(--text,#1d2433);font-family:Cairo,system-ui,sans-serif}
+  .mb *{box-sizing:border-box}.mb h2{font-size:1.05rem;margin:4px 0 8px}
+  .mb-top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .mb-steps{display:flex;gap:6px;margin-bottom:8px}.mb-steps span{flex:1;text-align:center;font-size:.78rem;padding:5px 2px;border:1px solid var(--border,#d7dce4);border-radius:8px;opacity:.65}
+  .mb-steps .on{background:var(--accent,#2b6cb0);color:#fff;opacity:1;border-color:var(--accent,#2b6cb0)}
+  .mb-map{background:#dfeaf2;border:1px solid var(--border,#d7dce4);border-radius:10px;overflow:hidden;aspect-ratio:2520/1300;width:100%}
+  .mb-map svg{width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none}
+  .mb-msg{min-height:1.6em;margin:6px 0;opacity:.85;font-size:.9rem}.mb-msg.err{color:#c0392b;opacity:1}
+  .mb-bar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  .mb-btn{font:inherit;color:inherit;background:var(--card-bg,#fff);border:1px solid var(--border,#d7dce4);border-radius:8px;padding:8px 12px;min-height:44px;cursor:pointer}
+  .mb-btn.on,.mb-btn.pri{background:var(--accent,#2b6cb0);color:#fff;border-color:var(--accent,#2b6cb0)}.mb-btn:disabled{opacity:.45;cursor:default}
+  .mb-sw{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.mb-sw button{width:48px;height:48px;border-radius:50%;border:3px solid var(--border,#d7dce4);cursor:pointer;padding:0}.mb-sw button.sel{border-color:var(--text,#222)}
+  .mb-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}.mb-row label{min-width:120px}.mb-row select{font:inherit;padding:8px;min-height:44px;border-radius:8px;border:1px solid var(--border,#d7dce4);background:var(--card-bg,#fff);color:inherit}
+  .mb-score{font-size:1.6rem;font-weight:700;margin:6px 0}.mb-tbl{width:100%;border-collapse:collapse;margin:6px 0}.mb-tbl td{padding:6px 4px;border-bottom:1px solid var(--border,#d7dce4)}
+  .mb-leg{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0;font-size:.9rem}.mb-leg i{display:inline-block;width:18px;height:18px;border-radius:4px;vertical-align:middle;margin-left:6px}
+  .mb-hide{display:none}
+  .mb-row input{font:inherit;flex:1;min-width:160px;padding:8px;min-height:44px;border-radius:8px;border:1px solid var(--border,#d7dce4);background:var(--card-bg,#fff);color:inherit}
+  .mb-num{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;border-radius:50%;background:#1e1e1e;color:#fff;font-size:.8rem;font-weight:700}
+  .mb-list{padding:0;margin:6px 0;list-style:none}.mb-list li{display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--border,#d7dce4)}
+  .mb-sw button{color:#fff;font-weight:700}.mb-map{touch-action:none}`;
 
   async function server(body) {
     const { data } = await cfg.db.auth.getSession();
@@ -29,63 +53,79 @@
     return out;
   }
 
-  const viewedKey = (id) => `map-viewed:${cfg.userId()}:${id}`;
-  const viewed = (id) => { try { return !!localStorage.getItem(viewedKey(id)); } catch (e) { return ML._seen?.has(id); } };
-  const markViewed = (id) => { (ML._seen ||= new Set()).add(id); try { localStorage.setItem(viewedKey(id), '1'); } catch (e) {} };
+  const key = (kind, id) => `map-${kind}:${cfg.userId()}:${id}`;
+  const memory = new Set();
+  const has = (k) => { try { return !!localStorage.getItem(k) || memory.has(k); } catch (e) { return memory.has(k); } };
+  const mark = (k) => { memory.add(k); try { localStorage.setItem(k, '1'); } catch (e) {} };
 
-  // ---------- lists inside the plan screens ----------
-  function row(title, actions, note) {
-    const d = el('div'); d.style.cssText = 'border:1px solid var(--border,#ddd);border-radius:12px;padding:12px;margin-top:8px;';
-    d.appendChild(el('div', {}, '🗺️ ' + title)).style.fontWeight = '700';
-    const a = d.appendChild(el('div')); a.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;';
-    actions.forEach(x => a.appendChild(x));
-    if (note) d.appendChild(el('div', {}, note)).style.cssText = 'font-size:.8rem;opacity:.75;margin-top:6px;';
-    return d;
+  function screen(title, step) {
+    if (!document.getElementById('ml-css')) document.head.appendChild(el('style', { id: 'ml-css' }, CSS));
+    const host = document.getElementById('mb-root'); host.textContent = '';
+    cfg.show();
+    const wrap = host.appendChild(el('div', { className: 'mb' }));
+    const top = wrap.appendChild(el('div', { className: 'mb-top' }));
+    top.append(button('→ رجوع', cfg.onBack), el('h2', {}, title));
+    if (step) {
+      const bar = wrap.appendChild(el('div', { className: 'mb-steps' }));
+      ['١ · الخريطة المصححة', '٢ · تدريب (اختياري)', '٣ · التقييم'].forEach((t, i) => bar.appendChild(el('span', { className: i + 1 === step ? 'on' : '' }, t)));
+    }
+    return wrap;
   }
+  const actions = (host, ...buttons) => { const d = host.appendChild(el('div', { className: 'mb-bar' })); d.append(...buttons); return d; };
 
-  ML.renderPlan = async (box, plan) => {
-    box.textContent = '';
-    if (!plan) return;
-    const { data, error } = await cfg.db.rpc('get_plan_map_items', { p_plan_id: plan.id });
-    if (error) { box.textContent = 'تعذّر تحميل خرائط الخطة. أعد فتح الصفحة.'; return; }
-    box.textContent = '';
-    (data || []).filter(m => m.status === 'pending' && m.scheduled_date <= cfg.today()).forEach(m => {
-      const id = m.map_exercise_id, seen = viewed(id);
-      const a1 = button(m.a1_at ? 'تم التدريب A1' : 'تدريب A1 (اختياري)', () => ML.open(id, 'plan_a1'));
-      a1.disabled = !seen || !!m.a1_at;
-      const a2 = button('التقييم النهائي A2', () => ML.open(id, 'plan_a2'), 'btn btn-primary');
-      a2.disabled = !seen || m.next_step !== 'a2';
-      box.appendChild(row(m.title, [button('الخريطة المصححة', () => ML.study(id)), a1, a2],
-        !seen ? 'ابدأ بمشاهدة الخريطة المصححة.' : m.next_step !== 'a2' ? 'يُفتح A2 بعد إنهاء بقية أنشطة اليوم.' : ''));
-    });
-  };
-
-  ML.renderReviews = async (box) => {
-    box.textContent = '';
-    const due = await cfg.db.from('concept_progress').select('map_exercise_id').eq('user_id', cfg.userId())
-      .eq('is_paused', false).not('map_exercise_id', 'is', null).lte('next_review_at', cfg.today());
-    if (due.error) { box.textContent = 'تعذّر تحميل مراجعات الخرائط.'; return; }
-    if (!due.data.length) return;
-    const ex = await cfg.db.from('map_exercises').select('id, title').in('id', due.data.map(r => r.map_exercise_id));
-    box.textContent = '';
-    (ex.data || []).forEach(m => box.appendChild(row(m.title, [button('راجع الخريطة', () => ML.open(m.id, 'review'), 'btn btn-primary')])));
-  };
-
-  // ---------- map canvas ----------
-  async function canvas(host, ex) {
+  // ---------- map with drag, pinch and buttons, like the first exercise ----------
+  async function mapView(host, ex) {
     const res = await fetch(cfg.base + ex.base);
     if (!res.ok) throw new Error('base map missing');
-    const wrap = host.appendChild(el('div')); wrap.dir = 'ltr';
-    wrap.style.cssText = 'overflow:auto;max-height:65vh;border:1px solid var(--border,#ccc);border-radius:8px;touch-action:pan-x pan-y pinch-zoom;';
-    wrap.innerHTML = await res.text();
-    const svg = wrap.querySelector('svg');
-    let zoom = 2;
-    const size = (z) => { zoom = Math.min(8, Math.max(1, z)); svg.style.width = zoom * 100 + '%'; svg.style.height = 'auto'; };
-    size(zoom);
-    wrap.scrollLeft = (wrap.scrollWidth - wrap.clientWidth) / 2;
-    const bar = host.appendChild(el('div'));
-    bar.append(button('تكبير +', () => size(zoom * 1.5)), button('تصغير −', () => size(zoom / 1.5)));
-    return svg;
+    const box = host.appendChild(el('div', { className: 'mb-map' })); box.dir = 'ltr';
+    box.innerHTML = await res.text();
+    const svg = box.querySelector('svg');
+    svg.removeAttribute('width'); svg.removeAttribute('height');
+    const home = svg.getAttribute('viewBox').split(/[\s,]+/).map(Number);
+    box.style.aspectRatio = `${home[2]}/${home[3]}`;
+    let v = home.slice(), dragged = false, dist = 0;
+    const markers = [];
+    const unitsPerPx = () => v[2] / (svg.getBoundingClientRect().width || 360);
+    const scaleMarkers = () => { const k = unitsPerPx(); markers.forEach(m => m.g.setAttribute('transform', `translate(${m.x} ${m.y}) scale(${k})`)); };
+    const apply = () => {
+      v[2] = Math.min(home[2], Math.max(home[2] / 10, v[2])); v[3] = v[2] * home[3] / home[2];
+      v[0] = Math.min(home[0] + home[2] - v[2], Math.max(home[0], v[0])); v[1] = Math.min(home[1] + home[3] - v[3], Math.max(home[1], v[1]));
+      svg.setAttribute('viewBox', v.join(' ')); scaleMarkers();
+    };
+    const zoom = (factor, cx = v[0] + v[2] / 2, cy = v[1] + v[3] / 2) => {
+      const w = Math.min(home[2], Math.max(home[2] / 10, v[2] / factor)), r = w / v[2];
+      v = [cx - (cx - v[0]) * r, cy - (cy - v[1]) * r, w, v[3] * r]; apply();
+    };
+    const pts = new Map();
+    svg.addEventListener('pointerdown', e => { if (!pts.size) { dragged = false; dist = 0; } pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size > 1) dragged = true; });
+    svg.addEventListener('pointermove', e => {
+      const last = pts.get(e.pointerId); if (!last) return;
+      const before = [...pts.values()];
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      const k = unitsPerPx();
+      if (pts.size === 1) {
+        dist += Math.hypot(e.clientX - last[0], e.clientY - last[1]);
+        if (dist > 8) dragged = true;
+        if (dragged) { v[0] -= (e.clientX - last[0]) * k; v[1] -= (e.clientY - last[1]) * k; apply(); }
+      } else {
+        const now = [...pts.values()], d = a => Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]), r = svg.getBoundingClientRect();
+        if (d(before)) zoom(d(now) / d(before), v[0] + ((now[0][0] + now[1][0]) / 2 - r.left) * k, v[1] + ((now[0][1] + now[1][1]) / 2 - r.top) * k);
+      }
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => svg.addEventListener(t, e => pts.delete(e.pointerId)));
+    actions(host, button('＋', () => zoom(1.6)), button('－', () => zoom(1 / 1.6)), button('⟲ كامل الخريطة', () => { v = home.slice(); apply(); }));
+    return {
+      svg,
+      onTap: fn => svg.addEventListener('click', e => { if (!dragged) fn(e); }),
+      // numbered pin that keeps the same size on screen at every zoom level
+      pin(x, y, n) {
+        const g = svg.appendChild(document.createElementNS(svg.namespaceURI, 'g'));
+        g.style.pointerEvents = 'none';
+        g.innerHTML = `<circle r="10" fill="#1e1e1e" stroke="#fff" stroke-width="2"/><text text-anchor="middle" y="4" font-size="11" font-weight="700" fill="#fff">${esc(n)}</text>`;
+        const m = { g, x, y }; markers.push(m); scaleMarkers();
+        return { number: t => { g.querySelector('text').textContent = t; }, remove: () => { g.remove(); markers.splice(markers.indexOf(m), 1); } };
+      },
+    };
   }
   const paths = (svg, unit) => svg.querySelectorAll(`path[data-unit="${unit}"]`);
   const paint = (svg, unit, classes, keys) => {
@@ -94,13 +134,13 @@
       const c = classes.map(k => COLORS[keys.indexOf(k)]);
       fill = c[0];
       if (c.length > 1) {
-        if (!svg.querySelector('#ml-both')) svg.insertAdjacentHTML('afterbegin', `<defs><pattern id="ml-both" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><rect width="3" height="6" fill="${COLORS[0]}"/><rect x="3" width="3" height="6" fill="${COLORS[1]}"/></pattern></defs>`);
+        if (!svg.querySelector('#ml-both')) svg.insertAdjacentHTML('afterbegin', `<defs><pattern id="ml-both" patternUnits="userSpaceOnUse" width="12" height="12" patternTransform="rotate(45)"><rect width="6" height="12" fill="${COLORS[0]}"/><rect x="6" width="6" height="12" fill="${COLORS[1]}"/></pattern></defs>`);
         fill = 'url(#ml-both)';
       }
     }
     paths(svg, unit).forEach(p => { p.style.fill = fill; });
   };
-  // Marker position is illustrative: only the country is part of the correction.
+  // Pin position is illustrative: only the country is part of the correction.
   const centre = (svg, unit) => {
     let best = null;
     paths(svg, unit).forEach(p => p.getAttribute('d').split(/(?=M)/).forEach(d => {
@@ -110,56 +150,65 @@
     }));
     return best && [best.x + best.width / 2, best.y + best.height / 2];
   };
-  const marker = (svg, x, y, label) => {
-    const g = svg.appendChild(document.createElementNS(svg.namespaceURI, 'g'));
-    g.innerHTML = `<circle cx="${x}" cy="${y}" r="7" fill="#222" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y - 10}" text-anchor="middle" font-size="28" font-weight="700" fill="#111" stroke="#fff" stroke-width="6" paint-order="stroke">${esc(label)}</text>`;
-    return g;
+  const listItem = (list, n, text) => { const li = list.appendChild(el('li')); li.append(el('span', { className: 'mb-num' }, n), el('span', {}, text)); };
+  const legend = (host, classes) => {
+    const d = host.appendChild(el('div', { className: 'mb-leg' }));
+    classes.forEach((c, i) => { const s = d.appendChild(el('span')); s.appendChild(el('i')).style.background = COLORS[i]; s.append(c.label_ar); });
   };
 
-  function screen(title) {
-    const host = document.getElementById('mb-root'); host.textContent = '';
-    cfg.show();
-    host.append(button('← رجوع', cfg.onBack), el('h3', {}, title));
-    return host;
+  // Corrected map: coloured countries with numbered pins, names listed underneath.
+  async function drawCorrection(host, ex, study) {
+    const map = await mapView(host, ex), svg = map.svg;
+    for (const p of study.parts) {
+      if (p.kind === 'pins') {
+        const used = {}, list = el('ul', { className: 'mb-list' });
+        p.pins.forEach((pin, i) => {
+          const u = pin.units[0], c = centre(svg, u), k = used[u] = (used[u] || 0) + 1;
+          if (c) map.pin(c[0] + (k - 1) * 40, c[1], i + 1);
+          listItem(list, i + 1, pin.labels.join('، '));
+        });
+        host.appendChild(list);
+        continue;
+      }
+      const keys = (p.classes || []).map(c => c.key), number = new Map();
+      p.units.forEach((u, i) => {
+        number.set(u.unit, i + 1);
+        if (p.classes) paint(svg, u.unit, u.classes, keys); else paths(svg, u.unit).forEach(x => { x.style.fill = PICK; });
+        const c = centre(svg, u.unit); if (c) map.pin(c[0], c[1], i + 1);
+      });
+      if (p.classes) legend(host, p.classes);
+      for (const group of p.classes || [null]) {
+        if (group) host.appendChild(el('h2', {}, group.label_ar));
+        const list = host.appendChild(el('ul', { className: 'mb-list' }));
+        p.units.filter(u => !group || u.classes.includes(group.key)).forEach(u => listItem(list, number.get(u.unit), u.name));
+      }
+    }
   }
 
-  // ---------- completed map ----------
-  ML.study = async (id) => {
-    const host = screen('الخريطة المصححة');
+  // ---------- step 1: completed map ----------
+  ML.study = async (id, next) => {
+    const host = screen('الخريطة المصححة', next ? 1 : 0);
     try {
       const [ex, { study }] = await Promise.all([json(`exercises/${id}.json`), server({ action: 'study', exerciseId: id })]);
-      host.querySelector('h3').textContent = ex.title;
-      const svg = await canvas(host, ex);
-      study.parts.forEach(p => {
-        if (p.kind === 'pins') {
-          const used = {};
-          p.pins.forEach((pin, i) => {
-            const u = pin.units[0], c = centre(svg, u), n = used[u] = (used[u] || 0) + 1;
-            if (c) marker(svg, c[0], c[1] + (n - 1) * 24, String(i + 1));
-            host.appendChild(el('div', {}, `${i + 1}. ${pin.labels.join('، ')}`));
-          });
-        } else {
-          const keys = (p.classes || []).map(c => c.key);
-          (p.classes || []).forEach((c, i) => { host.appendChild(el('div', {}, '■ ' + c.label_ar)).style.color = COLORS[i]; });
-          p.units.forEach(u => {
-            if (p.classes) paint(svg, u.unit, u.classes, keys); else paths(svg, u.unit).forEach(x => { x.style.fill = '#2e9e6b'; });
-            const c = centre(svg, u.unit); if (c) marker(svg, c[0], c[1], u.name);
-          });
-        }
-      });
-      markViewed(id);
-      host.appendChild(button('تمت المشاهدة', cfg.onBack, 'btn btn-primary'));
-    } catch (e) { console.error(e); host.appendChild(el('p', {}, 'تعذّر تحميل الخريطة المصححة. ارجع ثم أعد المحاولة.')); }
+      host.querySelector('h2').textContent = ex.title;
+      await drawCorrection(host, ex, study);
+      mark(key('viewed', id));
+      actions(host, button('التالي ▶', next || cfg.onBack, 'mb-btn pri'));
+    } catch (e) {
+      console.error(e);
+      host.appendChild(el('div', { className: 'mb-msg err' }, 'تعذّر تحميل الخريطة المصححة.'));
+      actions(host, button('أعد المحاولة', () => ML.study(id, next), 'mb-btn pri'));
+    }
   };
 
-  // ---------- blank-map attempt ----------
-  ML.open = async (id, context) => {
+  // ---------- steps 2 and 3 (and reviews): blank-map attempt ----------
+  ML.open = async (id, context, { done = cfg.onBack, skip } = {}) => {
     known ||= await json('exercises/index.json');
-    if (!known.includes(id)) return cfg.fallback(id, context);   // exercises that already have their own screen
-    const host = screen('');
+    if (!known.includes(id)) return cfg.fallback(id, context, done);   // exercises that already have their own screen
+    const host = screen('', context === 'plan_a1' ? 2 : context === 'plan_a2' ? 3 : 0);
     try {
       const ex = await json(`exercises/${id}.json`);
-      host.querySelector('h3').textContent = ex.title + (context === 'plan_a1' ? ' (تدريب، لا يُحتسب)' : '');
+      host.querySelector('h2').textContent = ex.title + (context === 'plan_a1' ? ' (تدريب، لا يُحتسب)' : '');
       const lists = {};
       for (const p of ex.parts) for (const f of Object.values(p.lists)) lists[f] ||= await json('exercises/' + f);
       Object.entries(lists).forEach(([f, data]) => {
@@ -171,27 +220,78 @@
         host.appendChild(el('p', {}, part.prompt));
         readers.push(await (part.kind === 'pins' ? pinsPart : regionPart)(host, ex, part, lists));
       }
-      const msg = el('p'), ids = new Map();
+      const msg = el('div', { className: 'mb-msg' }), ids = new Map();
+      const say = (t, bad) => { msg.textContent = t; msg.className = 'mb-msg' + (bad ? ' err' : ''); };
       const send = button('إرسال', async () => {
         const parts = readers.map(r => r());
         const bad = parts.find(p => p.error);
-        if (bad) { msg.textContent = bad.error; return; }
+        if (bad) return say(bad.error, true);
         const submission = { type: ex.type, parts };
-        const key = JSON.stringify([id, context, submission]);
-        if (!ids.has(key)) ids.set(key, uuid());
-        send.disabled = true; msg.textContent = 'جارٍ التصحيح…';
+        const k = JSON.stringify([id, context, submission]);
+        if (!ids.has(k)) ids.set(k, uuid());
+        send.disabled = true; say('جارٍ التصحيح…');
         try {
-          const out = await server({ action: 'grade', exerciseId: id, context, submission, requestId: ids.get(key) });
-          host.textContent = '';
-          host.append(el('h3', {}, `النتيجة: ${out.scores.total20} / 20`),
-            el('p', {}, context === 'plan_a1' ? 'هذا تدريب فقط ولا يؤثر في تقدمك.' : 'سُجّلت نتيجتك.'), button('متابعة', cfg.onBack, 'btn btn-primary'));
+          const out = await server({ action: 'grade', exerciseId: id, context, submission, requestId: ids.get(k) });
+          await result(ex, id, context, out, done);
         } catch (e) {
           console.error(e); send.disabled = false;
-          msg.textContent = e.message === 'end_waiting_for_session_tests' ? 'أنهِ بقية أنشطة اليوم أولاً.' : 'لم تصل النتيجة. اضغط إرسال مرة أخرى.';
+          if (e.message === 'plan_assessments_done') return done();
+          say(e.message === 'end_waiting_for_session_tests' ? 'أنهِ بقية أنشطة اليوم أولاً.' : 'لم تصل النتيجة. اضغط إرسال مرة أخرى.', true);
         }
-      }, 'btn btn-primary');
-      host.append(send, msg);
-    } catch (e) { console.error(e); host.appendChild(el('p', {}, 'تعذّر تحميل التمرين. ارجع ثم أعد المحاولة.')); }
+      }, 'mb-btn pri');
+      actions(host, ...(skip ? [button('تخطّي التدريب', skip)] : []), send);
+      host.appendChild(msg);
+    } catch (e) { console.error(e); host.appendChild(el('div', { className: 'mb-msg err' }, 'تعذّر تحميل التمرين. ارجع ثم أعد المحاولة.')); }
+  };
+
+  async function result(ex, id, context, out, done) {
+    const host = screen(ex.title, context === 'plan_a1' ? 2 : context === 'plan_a2' ? 3 : 0);
+    host.appendChild(el('div', { className: 'mb-score' }, `${out.scores.total20} / 20`));
+    host.appendChild(el('div', { className: 'mb-msg' }, context === 'plan_a1' ? 'هذا تدريب فقط ولا يؤثر في تقدمك.' : 'سُجّلت نتيجتك.'));
+    const next = actions(host, button('التالي ▶', done, 'mb-btn pri'));
+    try {
+      const { study } = await server({ action: 'study', exerciseId: id });
+      host.appendChild(el('h2', {}, 'الإجابة الصحيحة'));
+      await drawCorrection(host, ex, study);
+      host.appendChild(next);
+    } catch (e) { console.error(e); }   // the score is already stored; the correction is extra
+  }
+
+  // ---------- the day's lesson ----------
+  ML.due = async (planId) => {
+    const { data, error } = await cfg.db.rpc('get_plan_map_items', { p_plan_id: planId });
+    if (error) { console.error(error); return []; }
+    return (data || []).filter(m => m.status === 'pending' && m.scheduled_date <= cfg.today());
+  };
+  // before the words: completed map, then optional practice
+  ML.intro = async (planId) => {
+    for (const m of await ML.due(planId)) {
+      const id = m.map_exercise_id, skipped = key('skip', m.plan_concept_id);
+      known ||= await json('exercises/index.json');
+      if (known.includes(id) && !has(key('viewed', id))) await new Promise(next => ML.study(id, next));
+      if (!m.a1_at && !has(skipped)) await new Promise(next => ML.open(id, 'plan_a1', { done: next, skip: () => { mark(skipped); next(); } }));
+    }
+  };
+  // with the final tests: the official assessment (the server opens it only when the words are done)
+  ML.final = async (planId) => {
+    for (const m of await ML.due(planId)) {
+      if (m.next_step === 'a2') await new Promise(next => ML.open(m.map_exercise_id, 'plan_a2', { done: next }));
+    }
+  };
+
+  // ---------- due map reviews (review hub) ----------
+  ML.renderReviews = async (box) => {
+    box.textContent = '';
+    const due = await cfg.db.from('concept_progress').select('map_exercise_id').eq('user_id', cfg.userId())
+      .eq('is_paused', false).not('map_exercise_id', 'is', null).lte('next_review_at', cfg.today());
+    if (due.error) { box.textContent = 'تعذّر تحميل مراجعات الخرائط.'; return; }
+    if (!due.data.length) return;
+    const ex = await cfg.db.from('map_exercises').select('id, title').in('id', due.data.map(r => r.map_exercise_id));
+    box.textContent = '';
+    (ex.data || []).forEach(m => {
+      const b = box.appendChild(button('🗺️ راجع: ' + m.title, () => ML.open(m.id, 'review'), 'btn btn-primary'));
+      b.style.cssText = 'width:100%;margin-top:8px;';
+    });
   };
 
   // A typed answer must match a suggestion (spelling differences tolerated), except free "exact" fields.
@@ -204,47 +304,52 @@
   const input = (part, field) => {
     const i = el('input', { placeholder: field.label_ar, autocomplete: 'off' });
     if (field.kind !== 'exact') i.setAttribute('list', 'ml-' + part.lists[field.list]);
-    i.style.cssText = 'width:100%;margin-top:6px;padding:8px;';
     return i;
   };
   const INCOMPLETE = 'أكمل كل الخانات باختيار اسم من الاقتراحات.';
 
   async function regionPart(host, ex, part, lists) {
     let brush = part.classes ? part.classes[0].key : null;
-    const keys = (part.classes || []).map(c => c.key), chosen = new Map(), texts = new Map();
+    const keys = (part.classes || []).map(c => c.key), chosen = new Map(), texts = new Map(), pins = new Map();
     if (part.classes) {
-      const bar = host.appendChild(el('div'));
+      host.appendChild(el('div', { className: 'mb-msg' }, 'اختر لونًا ثم المس الدول لتلوينها.'));
+      const sw = host.appendChild(el('div', { className: 'mb-sw' }));
       part.classes.forEach((c, i) => {
-        const b = bar.appendChild(button(c.label_ar, () => { brush = c.key; [...bar.children].forEach(x => x.style.outline = ''); b.style.outline = '3px solid #222'; }));
-        b.style.cssText = `background:${COLORS[i]};color:#fff;margin:4px;`;
-        if (!i) b.style.outline = '3px solid #222';
+        const b = sw.appendChild(el('button', { type: 'button', title: c.label_ar, onclick: () => { brush = c.key; [...sw.children].forEach(x => x.classList.remove('sel')); b.classList.add('sel'); } }));
+        b.style.background = COLORS[i];
+        if (!i) b.classList.add('sel');
       });
-    }
-    const svg = await canvas(host, ex), form = host.appendChild(el('div'));
+      legend(host, part.classes);
+    } else host.appendChild(el('div', { className: 'mb-msg' }, 'المس الدول المطلوبة على الخريطة.'));
+    const map = await mapView(host, ex), svg = map.svg, form = host.appendChild(el('div'));
     const names = lists[part.lists.country];
     const redraw = () => {
       form.textContent = '';
+      const number = new Map([...chosen.keys()].map((u, i) => [u, i + 1]));
+      pins.forEach((pin, unit) => { if (!chosen.has(unit)) { pin.remove(); pins.delete(unit); } });
+      chosen.forEach((_, unit) => {
+        if (!pins.has(unit)) { const c = centre(svg, unit); if (c) pins.set(unit, map.pin(c[0], c[1], '')); }
+        pins.get(unit)?.number(number.get(unit));
+      });
       (part.classes || [{ key: null }]).forEach(c => {
-        const inGroup = [...chosen].filter(([, set]) => !c.key || set.has(c.key));
-        if (c.label_ar) form.appendChild(el('h4', {}, c.label_ar));
-        inGroup.forEach(([unit], n) => {
-          form.appendChild(el('label', {}, `${n + 1}.`));
-          const i = form.appendChild(input(part, part.fields[0]));
+        if (c.label_ar) form.appendChild(el('h2', {}, c.label_ar));
+        [...chosen].filter(([, set]) => !c.key || set.has(c.key)).forEach(([unit]) => {
+          const row = form.appendChild(el('div', { className: 'mb-row' }));
+          row.appendChild(el('span', { className: 'mb-num' }, number.get(unit)));
+          const i = row.appendChild(input(part, part.fields[0]));
           i.value = texts.get(unit) || ''; i.dataset.unit = unit;
           i.oninput = () => { texts.set(unit, i.value); form.querySelectorAll(`[data-unit="${unit}"]`).forEach(o => { if (o !== i) o.value = i.value; }); };
-          i.onfocus = () => paths(svg, unit).forEach(p => { p.style.stroke = '#000'; p.style.strokeWidth = '3'; });
-          i.onblur = () => paths(svg, unit).forEach(p => { p.style.stroke = ''; p.style.strokeWidth = ''; });
         });
       });
     };
-    svg.addEventListener('click', (e) => {
+    map.onTap(e => {
       const unit = e.target.getAttribute('data-unit');
       if (!unit || !names[unit]) return;
       const set = chosen.get(unit) || new Set();
       if (!part.classes) { if (chosen.has(unit)) chosen.delete(unit); else chosen.set(unit, set); }
       else { set.has(brush) ? set.delete(brush) : set.add(brush); set.size ? chosen.set(unit, set) : chosen.delete(unit); }
       if (part.classes) paint(svg, unit, [...set], keys);
-      else paths(svg, unit).forEach(p => { p.style.fill = chosen.has(unit) ? '#e8a33d' : ''; });
+      else paths(svg, unit).forEach(p => { p.style.fill = chosen.has(unit) ? PICK : ''; });
       redraw();
     });
     return () => {
@@ -256,20 +361,21 @@
   }
 
   async function pinsPart(host, ex, part, lists) {
-    const svg = await canvas(host, ex), form = host.appendChild(el('div')), pins = [];
+    host.appendChild(el('div', { className: 'mb-msg' }, 'المس الخريطة لوضع دبوس.'));
+    const map = await mapView(host, ex), svg = map.svg, form = host.appendChild(el('div')), pins = [];
     const redraw = () => {
       form.textContent = '';
       pins.forEach((pin, n) => {
-        pin.g.querySelector('text').textContent = n + 1;
-        form.appendChild(el('h4', {}, `الدبوس ${n + 1}`));
-        form.appendChild(button('احذف', () => { pin.g.remove(); pins.splice(pins.indexOf(pin), 1); redraw(); }));
-        pin.inputs.forEach(i => form.appendChild(i));
+        pin.mark.number(n + 1);
+        const row = form.appendChild(el('div', { className: 'mb-row' }));
+        row.append(el('span', { className: 'mb-num' }, n + 1), ...pin.inputs,
+          button('🗑', () => { pin.mark.remove(); pins.splice(pins.indexOf(pin), 1); redraw(); }));
       });
     };
-    svg.addEventListener('click', (e) => {
+    map.onTap(e => {
       if (pins.length >= part.maxPins) return;
       const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
-      pins.push({ x: +at.x.toFixed(2), y: +at.y.toFixed(2), g: marker(svg, at.x, at.y, ''), inputs: part.fields.map(f => input(part, f)) });
+      pins.push({ x: +at.x.toFixed(2), y: +at.y.toFixed(2), mark: map.pin(at.x, at.y, ''), inputs: part.fields.map(f => input(part, f)) });
       redraw();
     });
     return () => {
