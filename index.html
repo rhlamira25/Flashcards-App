@@ -4833,7 +4833,7 @@ function renderGuidedQcmStep(w) {
     <div style="text-align:center;font-weight:800;font-size:1rem;color:var(--text);margin-bottom:4px;">🧩 ما المقصود بـ "${escapeHtml(w.term)}"؟</div>
     <div style="text-align:center;font-size:0.72rem;color:var(--text-sub);margin-bottom:14px;">اختر التعريف الصحيح</div>
     <div id="pl-guided-qcm-opts" style="display:flex;flex-direction:column;gap:8px;"></div>
-    <button class="btn btn-primary" id="pl-guided-qcm-next" style="width:100%;padding:13px;margin-top:14px;display:none;" onclick="planLearnAdvanceWord()">${planLearnIdx < planLearnWords.length-1 ? 'المصطلح التالي ▶' : 'ابدأ اختبار الكتابة ▶'}</button>`;
+    <button class="btn btn-primary" id="pl-guided-qcm-next" style="width:100%;padding:13px;margin-top:14px;display:none;" onclick="renderOptionalWriting()">${planLearnIdx < planLearnWords.length-1 ? 'المصطلح التالي ▶' : 'ابدأ اختبار الكتابة ▶'}</button>`;
   const optsContainer = document.getElementById('pl-guided-qcm-opts');
   options.forEach(opt => {
     const btn = document.createElement('button');
@@ -4854,6 +4854,12 @@ function renderGuidedQcmStep(w) {
   });
 }
 
+// optional writing practice after the word's QCM: nothing is saved or graded
+function renderOptionalWriting() {
+  const c = document.getElementById('pl-guided-container');
+  c.innerHTML = '<p>تدريب كتابي اختياري (لا يُحتسب ولا يُحفظ):</p><textarea class="rw-input" rows="5" style="width:100%;"></textarea><button class="btn btn-primary" style="width:100%;padding:13px;margin-top:12px;" onclick="planLearnAdvanceWord()">تخطّي</button>';
+  c.querySelector('textarea').oninput = e => { c.querySelector('button').textContent = e.target.value.trim() ? 'متابعة ▶' : 'تخطّي'; };
+}
 async function revealGuidedAnswer() {
   const w = planLearnWords[planLearnIdx];
   const c = w.components[guidedQIdx];
@@ -6174,7 +6180,7 @@ registerServiceWorker();
   </div>
 </div>
 
-<script src="phase2-ui.js?v=5"></script>
+<script src="phase2-ui.js?v=7"></script>
 <script src="nav-back.js?v=5"></script>
 <script src="maps/map-learning.js?v=6"></script>
 </body>
