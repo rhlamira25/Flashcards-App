@@ -2,7 +2,8 @@
 (function () {
   'use strict';
   var RESPONSES = [['forgotten', 'نسيته'], ['difficult', 'بصعوبة'], ['half', 'تذكرت نصفه تقريباً'], ['perfect', 'تذكرته تماماً']];
-  var page = document.createElement('div');
+  var page = document.createElement('div'), mid;
+  document.head.insertAdjacentHTML('beforeend', '<style>#pg-mental .mid{margin:auto 0;width:100%;max-width:420px;display:flex;flex-direction:column;align-items:stretch;text-align:center;gap:10px}</style>');
   page.id = 'pg-mental'; page.className = 'page';
   document.getElementById('pg-review-hub').after(page);
   var open = document.createElement('button');
@@ -18,7 +19,8 @@
   function view(title) {
     page.textContent = '';
     page.appendChild(el('button', '← المراجعة', function () { openReviewHub(); }));
-    page.appendChild(el('h3', title));
+    mid = el('div'); mid.className = 'mid'; page.appendChild(mid);   // centred between the top and bottom
+    if (title) mid.appendChild(el('h3', title));
     showPage('mental');
   }
   var busy = false;                              // one request at a time: no double submission
@@ -67,11 +69,11 @@
       box.appendChild(el('div', w.term + ' — ' + (w.checkpoint === 'R' ? 'مراجعة' : w.checkpoint)));
       if (w.checkpoint === 'J0') box.appendChild(el('button', 'التقييم الأول', function () { j0(w); }));
       else if (w.mental) box.appendChild(el('button', 'اختبار ذهني', function () { start(w.word_id); }));
-      page.appendChild(box);
+      mid.appendChild(box);
     });
-    if (d.words.some(function (w) { return w.checkpoint !== 'J0'; })) page.appendChild(el('button', '✍️ اختبار كتابي للمستحقات', function () { startReviewSession(); }));
-    if (d.maps.length) page.appendChild(el('button', '🗺️ الخرائط المستحقة', async function () { if (mapScreens()) { await MapLearning.reviews(); list(); } }));
-    if (!d.words.length && !d.maps.length) page.appendChild(el('p', 'لا يوجد شيء مستحق الآن.'));
+    if (d.words.some(function (w) { return w.checkpoint !== 'J0'; })) mid.appendChild(el('button', '✍️ اختبار كتابي للمستحقات', function () { startReviewSession(); }));
+    if (d.maps.length) mid.appendChild(el('button', '🗺️ الخرائط المستحقة', async function () { if (mapScreens()) { await MapLearning.reviews(); list(); } }));
+    if (!d.words.length && !d.maps.length) mid.appendChild(el('p', 'لا يوجد شيء مستحق الآن.'));
   }
   // J0: optional practice (stays on this device, nothing is sent), then ONE final assessment chosen by the student.
   function key(w) { return 'p2-j0-' + currentUser.id + '-' + w.word_id; }
@@ -80,9 +82,9 @@
   function j0(w) {
     if (load(w)) return writing(w);
     view(w.term);
-    page.appendChild(el('p', 'التقييم النهائي (يُحتسب):'));
-    page.appendChild(el('button', '✍️ كتابي', function () { writing(w); }));
-    if (w.mental) page.appendChild(el('button', '🧠 ذهني', function () { start(w.word_id); }));
+    mid.appendChild(el('p', 'التقييم النهائي (يُحتسب):'));
+    mid.appendChild(big('btn-primary', '✍️ كتابي', function () { writing(w); }));
+    if (w.mental) mid.appendChild(big('btn-secondary', '🧠 ذهني', function () { start(w.word_id); }));
   }
   async function writing(w) {
     var s = load(w);
@@ -95,8 +97,8 @@
     view(w.term);
     var box = field(s.text);
     box.oninput = function () { s.text = box.value; localStorage.setItem(key(w), JSON.stringify(s)); };
-    page.appendChild(box);
-    page.appendChild(el('button', 'إرسال الإجابة النهائية', async function () {
+    mid.appendChild(box);
+    mid.appendChild(el('button', 'إرسال الإجابة النهائية', async function () {
       s.text = box.value; localStorage.setItem(key(w), JSON.stringify(s));
       var saved = await call('persist_answer_and_progress', { p_test_id: s.test, p_word_id: w.word_id, p_raw_answer: s.text,
         p_normalized_answer: null, p_match_type: null, p_similarity: null, p_score: null, p_request_id: s.rid });
@@ -106,9 +108,9 @@
       // if this fails the draft is kept: sending again replays the answer and retries the marking
       if (w.plan_id && !(await call('mark_plan_concepts_learned', { p_plan_id: w.plan_id, p_test_id: s.test, p_word_ids: [w.word_id] }))) return;
       localStorage.removeItem(key(w));
-      view('تم تسجيل التقييم'); page.appendChild(el('button', 'متابعة', done));
+      view('تم تسجيل التقييم'); mid.appendChild(el('button', 'متابعة', done));
     }));
-    if (w.mental) page.appendChild(el('button', 'إلغاء الكتابي واختيار طريقة أخرى', async function () {
+    if (w.mental) mid.appendChild(el('button', 'إلغاء الكتابي واختيار طريقة أخرى', async function () {
       if (await call('abandon_writing_selection', { p_word_id: w.word_id }) === null) return;
       localStorage.removeItem(key(w)); j0(w);
     }));
@@ -116,48 +118,58 @@
   async function start(wordId) {
     var a = await call('start_mental_assessment', { p_word_id: wordId }); if (!a) return;
     view(a.term);
-    if (a.options) return qcm(a.id, a.options);
+    if (a.options) return qcm(a.id, a.options, a.term);
     a.word_id = wordId; flash(a);
   }
-  var RANGE = { forgotten: '0–39%', difficult: '40–59%', half: '60–79%', perfect: '80–100%' };
-  function flash(a) {   // front: the term. Turns only on the button; back: self-grade (no definition, the QCM follows)
-    view('استحضر التعريف');
-    var wrap = el('div'), inner = el('div'), front = el('div'), back = el('div');
-    wrap.className = 'card-wrap'; inner.className = 'card-inner'; inner.style.minHeight = '540px';
-    front.className = 'card-face card-front'; back.className = 'card-face card-back';
-    var term = el('div', a.term); term.className = 'card-term'; front.appendChild(term);
+  function big(kind, text, onclick) { var b = el('button', text, onclick); b.className = 'btn ' + kind; b.style.cssText = 'width:100%;padding:14px;'; return b; }
+  var GRADE = { forgotten: ['🔴', '0–39%', '#d64545'], difficult: ['🟠', '40–59%', '#e8862e'], half: ['🟡', '60–79%', '#d4ac0d'], perfect: ['🟢', '80–100%', '#2e9e5b'] };
+  function flash(a) {   // the app's flashcard: term, then definition only. Grades sit under the card.
+    view('');
+    var wrap = el('div'), inner = el('div'), front = el('div'), back = el('div'), term = el('div', a.term),
+        hint = el('div', 'استحضر التعريف في ذهنك'), def = el('div'), grades = el('div');
+    wrap.className = 'card-wrap'; inner.className = 'card-inner';
+    front.className = 'card-face card-front'; back.className = 'card-face card-back'; back.style.overflowY = 'auto';
+    term.className = 'card-term'; hint.className = 'card-hint'; def.className = 'card-def';
+    front.append(term, hint); back.appendChild(def); inner.append(front, back); wrap.appendChild(inner); mid.appendChild(wrap);
+    grades.style.cssText = 'display:none;flex-direction:column;gap:8px;';
     RESPONSES.forEach(function (r) {
-      var btn = el('button', r[1] + '  \u2066(' + RANGE[r[0]] + ')\u2069', async function () {
+      var g = GRADE[r[0]];
+      var b = big('btn-ghost', g[0] + ' ' + r[1] + '  \u2066(' + g[1] + ')\u2069', async function () {
         var res = await call('submit_mental_response', { p_id: a.id, p_response: r[0] }); if (!res) return;
-        view(a.term); qcm(a.id, res.options);
+        qcm(a.id, res.options, a.term);
       });
-      btn.style.width = '100%'; back.appendChild(btn);
+      b.style.margin = '0'; b.style.border = '2px solid ' + g[2]; b.style.background = g[2] + '26';
+      grades.appendChild(b);
     });
-    back.appendChild(el('p', 'إذا أخطأت في السؤال التالي تنخفض النتيجة.'));
-    var def = el('div'); def.className = 'card-def'; def.style.cssText = 'max-height:190px;overflow-y:auto;width:100%;';
-    back.insertBefore(def, back.firstChild);
-    back.style.visibility = 'hidden';
-    inner.appendChild(front); inner.appendChild(back); wrap.appendChild(inner); page.appendChild(wrap);
-    var go = el('button', 'استحضرت', async function () {
+    var go = big('btn-primary', 'استحضرت', async function () {
       if (!requireOnline()) return;
       var r = await db.from('words').select('definition').eq('id', a.word_id).maybeSingle();
       if (!r || !r.data) { showErrorToast('تعذر تحميل التعريف، أعد المحاولة.'); return; }   // no grading without it
       def.textContent = r.data.definition;
-      back.style.visibility = ''; inner.classList.add('flipped'); go.remove();
+      inner.classList.add('flipped'); go.remove(); grades.style.display = 'flex';
     });
-    page.appendChild(go);
+    mid.append(go, grades);
   }
-  function qcm(id, options) {
-    page.appendChild(el('p', 'اختر التعريف الكامل الصحيح:'));
+  function qcm(id, options, term) {     // same look as the lesson QCM
+    view('');
+    var h = el('div', '🧩 ما المقصود بـ "' + term + '"؟'), sub = el('div', 'اختر التعريف الصحيح'), list_ = el('div'), locked = false;
+    h.style.cssText = 'font-weight:800;font-size:1rem;color:var(--text);';
+    sub.style.cssText = 'font-size:0.72rem;color:var(--text-sub);';
+    list_.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+    mid.append(h, sub, list_);
     options.forEach(function (text, i) {
-      page.appendChild(el('button', text, async function () {
+      var b = document.createElement('button'); b.className = 'opt-btn'; b.textContent = text; b.style.textAlign = 'right';
+      b.onclick = async function () {
+        if (locked) return;
         var r = await call('submit_mental_qcm', { p_id: id, p_choice: i }); if (!r) return;
-        view(r.qcm_correct ? '✅ إجابة صحيحة' : '❌ إجابة خاطئة');
-        if (!r.qcm_correct) page.appendChild(el('p', options[r.correct_index]));
-        if (r.next_review_at) page.appendChild(el('p', 'الموعد القادم: ' + r.next_review_at));
-        if (r.exam_warning) page.appendChild(el('p', '⚠️ الموعد القادم بعد تاريخ الامتحان.'));
-        page.appendChild(el('button', 'متابعة', done));
-      }));
+        locked = true;
+        Array.from(list_.children).forEach(function (o, k) { o.classList.add('locked'); if (k === r.correct_index) o.classList.add('correct'); });
+        if (!r.qcm_correct) b.classList.add('wrong');
+        if (r.next_review_at) mid.appendChild(el('p', 'الموعد القادم: ' + r.next_review_at));
+        if (r.exam_warning) mid.appendChild(el('p', '⚠️ الموعد القادم بعد تاريخ الامتحان.'));
+        mid.appendChild(big('btn-primary', 'متابعة ▶', done));
+      };
+      list_.appendChild(b);
     });
   }
 })();
